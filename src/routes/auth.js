@@ -139,36 +139,67 @@ router.put('/change-password', changePasswordValidation, AuthController.changePa
 router.put('/profile', authMiddleware, AuthController.updateProfile);
 
 /**
- * @route   POST /api/auth/institution-request (or /api/user/institution-request if aliased)
- * @desc    Submit student/user institution transfer request
+ * @route   POST /api/auth/institution-request
+ * @desc    Submit student/user institution transfer request.
+ *
+ * NOTE: This route is kept for backward compatibility. Android's
+ * ApiService calls POST /api/user/institution-request (handled in
+ * user.js). The canonical new endpoint is the user router. Both
+ * write to the same table with identical semantics.
+ *
  * @access  Private (User only)
  */
 router.post('/institution-request', authMiddleware, async (req, res) => {
   try {
     const userId = req.user.id;
-    const { requestedInstitution, reason } = req.body;
+    const { requestedInstitution, reason } = req.body || {};
 
-    if (!requestedInstitution || !requestedInstitution.trim()) {
-      return res.status(400).json({ success: false, message: 'Requested institution is required' });
+    if (!requestedInstitution || String(requestedInstitution).trim() === '') {
+      return res.status(400).json({
+        success: false,
+        message: 'Requested institution is required'
+      });
     }
 
     const currentInst = req.user.institution || 'Unassigned';
 
+    const [dupes] = await pool.execute(
+      `SELECT id FROM institution_requests
+        WHERE user_id = ?
+          AND user_type = 'STUDENT'
+          AND status = 'PENDING'
+          AND requested_institution = ?
+        LIMIT 1`,
+      [userId, String(requestedInstitution).trim()]
+    );
+    if (dupes.length > 0) {
+      return res.status(409).json({
+        success: false,
+        message: 'You already have a pending request for this institution.'
+      });
+    }
+
     await pool.execute(
       `INSERT INTO institution_requests (user_id, user_type, current_institution, requested_institution, reason)
        VALUES (?, 'STUDENT', ?, ?, ?)`,
-      [userId, currentInst, requestedInstitution.trim(), reason || '']
+      [userId, currentInst, String(requestedInstitution).trim(), reason || '']
     );
 
-    return res.json({ success: true, message: 'Institution transfer request submitted to Administrator.' });
+    return res.json({
+      success: true,
+      message: 'Institution transfer request submitted to Administrator.'
+    });
   } catch (e) {
     console.error('Student institution request error:', e);
-    return res.status(500).json({ success: false, message: 'Failed to submit institution request' });
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to submit institution request'
+    });
   }
 });
 
 // ============================================================
-// NEW: cookie-aware logout. Uses optionalAuthMiddleware so that
+// Cookie-aware logout. Uses optionalAuthMiddleware so that
 // a request without a valid token still returns success — the
 // point of logout is to end the session, not to be authenticated.
 // The controller handles both Bearer and cookie paths.
@@ -176,7 +207,7 @@ router.post('/institution-request', authMiddleware, async (req, res) => {
 router.post('/logout', optionalAuthMiddleware, AuthController.logout);
 
 // ============================================================
-// NEW: Web-support endpoints. authMiddleware guards both, so
+// Web-support endpoints. authMiddleware guards both, so
 // both Android and web callers can use them. No rate limiter
 // (already authenticated; refresh is not a brute-force surface).
 //
