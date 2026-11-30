@@ -60,4 +60,65 @@ router.get('/institution-branding', authMiddleware, async (req, res) => {
   }
 });
 
+// ============================================================
+// NEW — Student institution transfer request.
+// This is the path Android's ApiService calls:
+//   POST /api/user/institution-request
+// Previously this route existed only on the auth router
+// (/api/auth/institution-request), which Android never calls.
+// Keeping both endpoints keeps backward compatibility for any
+// web caller that used /api/auth/institution-request.
+// ============================================================
+router.post('/institution-request', authMiddleware, async (req, res) => {
+  try {
+    const userId = req.user.id;
+    const { requestedInstitution, reason } = req.body || {};
+
+    if (!requestedInstitution || String(requestedInstitution).trim() === '') {
+      return res.status(400).json({
+        success: false,
+        message: 'Requested institution is required'
+      });
+    }
+
+    const currentInst = req.user.institution || 'Unassigned';
+
+    // Guard against duplicate pending requests from the same student
+    // to the same target institution — prevents spamming the admin.
+    const [dupes] = await pool.execute(
+      `SELECT id FROM institution_requests
+        WHERE user_id = ?
+          AND user_type = 'STUDENT'
+          AND status = 'PENDING'
+          AND requested_institution = ?
+        LIMIT 1`,
+      [userId, String(requestedInstitution).trim()]
+    );
+    if (dupes.length > 0) {
+      return res.status(409).json({
+        success: false,
+        message: 'You already have a pending request for this institution.'
+      });
+    }
+
+    await pool.execute(
+      `INSERT INTO institution_requests
+         (user_id, user_type, current_institution, requested_institution, reason)
+       VALUES (?, 'STUDENT', ?, ?, ?)`,
+      [userId, currentInst, String(requestedInstitution).trim(), reason || '']
+    );
+
+    return res.json({
+      success: true,
+      message: 'Institution transfer request submitted to Administrator.'
+    });
+  } catch (e) {
+    console.error('Student institution request error:', e);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to submit institution request'
+    });
+  }
+});
+
 module.exports = router;
