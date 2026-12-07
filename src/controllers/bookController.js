@@ -3,6 +3,9 @@ const Book = require('../models/Book');
 const { pool } = require('../config/database');
 const admin = require('firebase-admin');
 
+// ADDED: overdue helper
+const { getUserOverdueInfo } = require('../utils/overdue');
+
 // Global institution bucket — books tagged exactly 'General' are visible
 // to every institution. No case normalization: matches the literal string.
 const GLOBAL_INSTITUTION = 'General';
@@ -96,6 +99,24 @@ class BookController {
                     success: false,
                     message: 'bookId is required'
                 });
+            }
+
+            // ADDED: block new BORROW requests when the user is overdue.
+            // Does NOT block RETURN requests, browsing, profile, or auth.
+            if (requestType === 'BORROW') {
+                const overdue = await getUserOverdueInfo(userId);
+                if (overdue.overdueCount > 0) {
+                    return res.status(403).json({
+                        success: false,
+                        code: 'OVERDUE_RETURN_REQUIRED',
+                        message:
+                            'You have an overdue book. Please submit a return request for it ' +
+                            'before borrowing anything else.',
+                        overdueCount: overdue.overdueCount,
+                        oldestDueDate: overdue.oldestDueDate,
+                        overdueBookIds: overdue.bookIds
+                    });
+                }
             }
 
             const book = await Book.findById(bookId);
