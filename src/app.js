@@ -107,6 +107,7 @@ app.use('/api/librarian', librarianRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/books', bookRoutes);
 app.use('/api/user', userRoutes);
+app.use('/api/overdue', require('./routes/overdue'));
 
 // --- Error Handling ---
 app.use((req, res) => {
